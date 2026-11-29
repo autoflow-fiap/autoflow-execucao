@@ -26,29 +26,29 @@ spec:
               cpu: "500m"
               memory: "1Gi"
           ports:
-            - containerPort: 8081
+            - containerPort: 8084
           envFrom:
             - configMapRef:
-                name: autoflow-config
+                name: autoflow-execucao-config
             - secretRef:
                 name: autoflow-secrets
           startupProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: 8081
+              port: 8084
             failureThreshold: 20
             periodSeconds: 20
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
-              port: 8081
+              port: 8084
             failureThreshold: 3
             timeoutSeconds: 5 
             periodSeconds: 20
           livenessProbe:
             httpGet:
               path: /actuator/health/liveness
-              port: 8081
+              port: 8084
             timeoutSeconds: 5
             periodSeconds: 30
           
