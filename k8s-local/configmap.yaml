@@ -5,6 +5,8 @@ metadata:
 data:
   BACKEND_URL: http://autoflow-execucao-service
   SPRING_DATASOURCE_URL: jdbc:postgresql://postgresql-service:5432/autoflow_db
+  SERVER_PORT: "8084"
+  MANAGEMENT_SERVER_PORT: "8084"
   MAIL_USERNAME: autoflow.sistema@gmail.com
   POSTGRES_DB: autoflow_db
 

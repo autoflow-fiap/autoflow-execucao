@@ -29,7 +29,7 @@ spec:
             - containerPort: 8084
           envFrom:
             - configMapRef:
-                name: autoflow-config
+                name: autoflow-execucao-config
             - secretRef:
                 name: autoflow-secrets
           startupProbe:
