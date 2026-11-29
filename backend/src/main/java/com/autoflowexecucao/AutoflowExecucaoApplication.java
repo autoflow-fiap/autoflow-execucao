@@ -34,7 +34,6 @@ public class AutoflowExecucaoApplication {
                 }
             });
         } catch (Exception ignored) {
-            // The .env file is optional; startup must continue with the configured environment.
         }
     }
 
