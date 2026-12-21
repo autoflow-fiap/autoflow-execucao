@@ -47,10 +47,10 @@ jobs:
               (github.event_name == 'pull_request' &&
                github.event.pull_request.base.ref == 'develop' &&
                github.event.pull_request.head.repo.full_name == github.repository) }}
-        working-directory: backend
+        working-directory: backend 
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=autoflow-fiap_autoflow-execucao -Dsonar.qualitygate.wait=true -Dsonar.sources=src/main/java -Dsonar.tests=src/test/java
+        run: mvn -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.projectKey=autoflow-fiap_autoflow-execucao  -Dsonar.organization=autoflow-fiap -Dsonar.qualitygate.wait=true -Dsonar.sources=src/main/java -Dsonar.tests=src/test/java
       - name: Explain skipped SonarCloud analysis
         if: >-
           ${{ !((github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
