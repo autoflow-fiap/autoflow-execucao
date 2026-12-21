@@ -33,7 +33,7 @@ spec:
             - configMapRef:
                 name: autoflow-execucao-config
             - secretRef:
-                name: autoflow-secrets
+                name: autoflow-execucao-secrets
           env:
             - name: NEW_RELIC_REQUIRED
               value: "${newrelic_apm_required}"

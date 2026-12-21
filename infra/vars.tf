@@ -57,6 +57,27 @@ variable "enable_http_request_logging" {
   }
 }
 
+variable "enable_sqs_messaging" {
+  description = "Habilita consumer e publisher SQS somente depois de as filas existirem."
+  type        = bool
+  default     = false
+}
+
+variable "sqs_execution_commands_queue" {
+  type    = string
+  default = "execution-commands"
+}
+
+variable "sqs_atendimento_events_queue" {
+  type    = string
+  default = "atendimento-events"
+}
+
+variable "execution_dynamodb_table" {
+  type    = string
+  default = "autoflow-execucao"
+}
+
 variable "deployment_environment" {
   description = "Ambiente selecionado pelo GitHub Actions; local é o fallback de desenvolvimento."
   type        = string
