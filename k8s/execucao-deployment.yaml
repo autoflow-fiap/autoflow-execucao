@@ -12,7 +12,7 @@ spec:
   template:
     metadata:
       annotations:
-        checksum/gateway-origin: "${gateway_origin_hash}"
+        checksum/config: "${application_config_hash}"
       labels:
         app: autoflow-execucao
     spec:
@@ -33,7 +33,7 @@ spec:
             - configMapRef:
                 name: autoflow-execucao-config
             - secretRef:
-                name: autoflow-secrets
+                name: autoflow-execucao-secrets
           env:
             - name: NEW_RELIC_REQUIRED
               value: "${newrelic_apm_required}"

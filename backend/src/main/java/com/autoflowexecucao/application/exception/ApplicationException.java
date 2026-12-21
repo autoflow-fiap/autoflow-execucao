@@ -24,19 +24,11 @@ public class ApplicationException extends RuntimeException {
         return new ApplicationException(ErrorType.FORBIDDEN, message);
     }
 
-    public static ApplicationException forbidden() {
-        return forbidden("Acesso negado.");
-    }
-
-    public static ApplicationException unauthorized(String message) {
-        return new ApplicationException(ErrorType.UNAUTHORIZED, message);
-    }
-
     public ErrorType type() {
         return type;
     }
 
     public enum ErrorType {
-        BAD_REQUEST, NOT_FOUND, CONFLICT, FORBIDDEN, UNAUTHORIZED
+        BAD_REQUEST, NOT_FOUND, CONFLICT, FORBIDDEN
     }
 }

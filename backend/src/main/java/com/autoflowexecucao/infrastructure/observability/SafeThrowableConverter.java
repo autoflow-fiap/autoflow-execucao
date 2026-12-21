@@ -10,3 +10,4 @@ public class SafeThrowableConverter extends ThrowableHandlingConverter {
         return event.getThrowableProxy() == null ? null : event.getThrowableProxy().getClassName();
     }
 }
+
