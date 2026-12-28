@@ -2,6 +2,12 @@ variable "project_name" {
   default = "autoflow"
 }
 
+variable "cluster_name" {
+  type    = string
+  default = "eks-autoflow"
+}
+
+
 variable "region_default" {
   default = "us-east-1"
 }
@@ -29,13 +35,8 @@ variable "dockerhub_username" {
   type        = string
 }
 
-variable "backend_image_tag" {
-  description = "Tag aprovada da imagem backend fornecida pelo ambiente de deploy."
-  type        = string
-}
-
-variable "frontend_image_tag" {
-  description = "Tag aprovada da imagem frontend fornecida pelo ambiente de deploy."
+variable "execucao_image_tag" {
+  description = "Tag aprovada da imagem do microsservico execucao fornecida pelo ambiente de deploy."
   type        = string
 }
 
@@ -54,6 +55,27 @@ variable "enable_http_request_logging" {
     condition     = !var.enable_http_request_logging || var.deployment_environment == "homolog"
     error_message = "Os logs HTTP de homologação não podem ser habilitados em produção."
   }
+}
+
+variable "enable_sqs_messaging" {
+  description = "Habilita consumer e publisher SQS somente depois de as filas existirem."
+  type        = bool
+  default     = false
+}
+
+variable "sqs_execution_commands_queue" {
+  type    = string
+  default = "execution-commands"
+}
+
+variable "sqs_atendimento_events_queue" {
+  type    = string
+  default = "atendimento-events"
+}
+
+variable "execution_dynamodb_table" {
+  type    = string
+  default = "autoflow-execucao"
 }
 
 variable "deployment_environment" {

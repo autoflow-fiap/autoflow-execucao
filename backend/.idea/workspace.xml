@@ -154,7 +154,7 @@
       </method>
     </configuration>
     <configuration name="AutoflowOsApplication" type="SpringBootApplicationConfigurationType" factoryName="Spring Boot" temporary="true" nameIsGenerated="true">
-      <option name="FRAME_DEACTIVATION_UPDATE_POLICY" value="UnknownPolicyInFreeMode" />
+      <option name="FRAME_DEACTIVATION_UPDATE_POLICY" value="DESCONHECIDOPolicyInFreeMode" />
       <module name="autoflow-ordemservico" />
       <option name="SPRING_BOOT_MAIN_CLASS" value="com.autoflowos.AutoflowOsApplication" />
       <extension name="coverage">

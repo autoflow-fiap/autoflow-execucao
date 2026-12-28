@@ -9,4 +9,4 @@ Microsserviço dono da fila, diagnóstico, reparos, catálogo, peças, insumos e
 
 ## Local
 
-Use PostgreSQL separado em `autoflow_execucao` e a porta 8084 no Docker Compose.
+Use PostgreSQL separado em `autoflow_execucao` e a porta 8084 no Docker Compose. 
