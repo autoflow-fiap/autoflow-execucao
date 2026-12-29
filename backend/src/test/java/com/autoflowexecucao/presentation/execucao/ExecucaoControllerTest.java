@@ -127,6 +127,23 @@ class ExecucaoControllerTest {
     }
 
     @Test
+    void reparoAdicionalSemItensNormalizaListaParaVazia() throws Exception {
+        when(execucao.proporReparoAdicional(anyLong(), anyList(), any(), any()))
+                .thenReturn(new OrdemExecucao());
+        ArgumentCaptor<List<ServicoAdicionalRequisitado>> servicos = ArgumentCaptor.forClass(List.class);
+
+        mvc.perform(post("/execucao/ordens-servico/42/reparos-adicionais")
+                        .principal(mecanico)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"servicos\":[{\"servicoId\":9}] }"))
+                .andExpect(status().isAccepted());
+
+        verify(execucao).proporReparoAdicional(eq(42L), servicos.capture(), any(),
+                eq(new Ator("mec-1", "MECANICO")));
+        assertEquals(List.of(new ServicoAdicionalRequisitado(9L, List.of())), servicos.getValue());
+    }
+
+    @Test
     void atribuiMecanico() throws Exception {
         when(execucao.atribuirMecanico(42L, "mec-2", "mec@teste.com")).thenReturn(new OrdemExecucao());
 

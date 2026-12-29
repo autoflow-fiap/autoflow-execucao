@@ -111,6 +111,56 @@ class CatalogoServiceTest {
     }
 
     @Test
+    void atualizaDescricaoDeServicoSemSobrescreverNomeOuValor() {
+        Servico criado = catalogo.criarServico("Alinhamento", "Inicial", new BigDecimal("80.00"));
+
+        Servico atualizado = catalogo.atualizarServico(criado.id, null, "Geometria completa", null);
+
+        assertEquals("Alinhamento", atualizado.nome);
+        assertEquals("Geometria completa", atualizado.descricao);
+        assertEquals(new BigDecimal("80.00"), atualizado.valor);
+    }
+
+    @Test
+    void listagemDePecasAceitaFiltrosOpcionaisAusentesOuEmBranco() {
+        catalogo.criarPeca("Filtro", new BigDecimal("30"), 5, PecaInsumo.Tipo.PECA);
+        catalogo.criarPeca("Oleo", new BigDecimal("45"), 8, PecaInsumo.Tipo.INSUMO);
+
+        CatalogoService.Pagina<PecaInsumo> semFiltros = catalogo.listarPecas(null, null, 0, 10);
+        CatalogoService.Pagina<PecaInsumo> nomeEmBranco = catalogo.listarPecas("  ", null, 0, 10);
+        CatalogoService.Pagina<PecaInsumo> somenteTipo =
+                catalogo.listarPecas(null, PecaInsumo.Tipo.INSUMO, 0, 10);
+
+        assertEquals(2, semFiltros.totalElements());
+        assertEquals(2, nomeEmBranco.totalElements());
+        assertEquals(List.of("Oleo"), somenteTipo.content().stream().map(item -> item.nome).toList());
+    }
+
+    @Test
+    void atualizarPecaSemAlteracoesPreservaTodosOsCampos() {
+        PecaInsumo criada = catalogo.criarPeca("Pastilha", new BigDecimal("120"), 4, PecaInsumo.Tipo.PECA);
+
+        PecaInsumo atualizada = catalogo.atualizarPeca(criada.id, null, null, null, null);
+
+        assertEquals("Pastilha", atualizada.nome);
+        assertEquals(new BigDecimal("120"), atualizada.valor);
+        assertEquals(4, atualizada.quantidade);
+        assertEquals(PecaInsumo.Tipo.PECA, atualizada.tipo);
+    }
+
+    @Test
+    void rejeitaConsumoMaiorQueReservaAtiva() {
+        PecaInsumo peca = new PecaInsumo();
+        peca.nome = "Filtro";
+        peca.quantidade = 4;
+        peca.reservado = 1;
+
+        assertErro(ApplicationException.ErrorType.CONFLICT, () -> peca.consumir(2));
+        assertEquals(4, peca.quantidade);
+        assertEquals(1, peca.reservado);
+    }
+
+    @Test
     void impedeQuantidadeFisicaAbaixoDaReserva() {
         PecaInsumo peca = catalogo.criarPeca("Filtro", new BigDecimal("30"), 5, PecaInsumo.Tipo.PECA);
         reservar(peca.id, 3);

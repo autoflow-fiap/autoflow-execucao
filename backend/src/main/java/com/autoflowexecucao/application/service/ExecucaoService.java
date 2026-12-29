@@ -43,6 +43,9 @@ public class ExecucaoService {
     public record Ator(String id, String papel) {
     }
 
+    public record DiagnosisCompletion(OrdemExecucao order, boolean replayed) {
+    }
+
     public record ItemRequisitado(Long pecaInsumoId, int quantidade) {
     }
 
@@ -109,6 +112,79 @@ public class ExecucaoService {
                 Operacao.criar(pkOs(osId), "ORDEM", json.escrever(ordem)),
                 outbox.fato("execution.diagnosis.started.v1", osId, contexto.sagaId(), contexto.correlationId(),
                         contexto.causaId(), "execution.diagnosis.started:" + osId, payload));
+    }
+
+    public List<Operacao> planejarInicioDiagnosticoFase4(Long osId, String diagnosticoId, Contexto contexto,
+                                                         UUID publicOsId, UUID filialId) {
+        List<Operacao> operacoes = new ArrayList<>(planejarInicioDiagnostico(osId, diagnosticoId, List.of(), contexto));
+        if (operacoes.isEmpty()) return operacoes;
+        Map<String, Object> dados = Map.of("diagnosticoId", diagnosticoId, "revisaoDiagnostico", 1,
+                "iniciadoEm", clock.instant().toString());
+        operacoes.set(operacoes.size() - 1, outbox.fatoFase4("execution.diagnosis.started.v1", publicOsId,
+                filialId, contexto.sagaId(), contexto.correlationId(), contexto.causaId(), "diagnosis",
+                UUID.fromString(diagnosticoId), 1, 1, "diagnosis-started:" + diagnosticoId, dados));
+        return operacoes;
+    }
+
+    public DiagnosisCompletion concluirDiagnosticoFase4(Long localOsId, UUID publicOsId, UUID filialId,
+                                                  UUID diagnosisId, String findings,
+                                                  List<Map<String, Object>> trabalhoProposto,
+                                                  String causaId, String idempotencyKey,
+                                                  String requestHash, Ator ator) {
+        var carregada = carregar(localOsId);
+        OrdemExecucao ordem = carregada.valor();
+        exigirMecanico(ordem, ator);
+        if (!diagnosisId.toString().equals(ordem.diagnosticoId)) {
+            throw ApplicationException.conflict("diagnosisId não corresponde ao diagnóstico persistido");
+        }
+        String idempotencySk = "diagnosis-completion:" + publicOsId + ":" + idempotencyKey;
+        var previous = store.buscar("REST_IDEMPOTENCY", idempotencySk);
+        if (previous.isPresent()) {
+            return new DiagnosisCompletion(resultadoIdempotente(previous.get().json(), requestHash), true);
+        }
+        if (ordem.statusDiagnostico == StatusDiagnostico.FINALIZADO) {
+            throw ApplicationException.conflict("Diagnóstico já finalizado");
+        }
+        Instant concluidoEm = clock.instant();
+        ordem.laudo = findings;
+        ordem.statusDiagnostico = StatusDiagnostico.FINALIZADO;
+        ordem.diagnosticoFinalizadoEm = concluidoEm;
+        Map<String, Object> dados = new LinkedHashMap<>();
+        dados.put("diagnosticoId", ordem.diagnosticoId);
+        dados.put("revisaoDiagnostico", 1);
+        dados.put("referenciaLaudo", diagnosisId.toString());
+        dados.put("constatacoes", findings);
+        dados.put("trabalhoProposto", trabalhoProposto);
+        dados.put("concluidoEm", concluidoEm.toString());
+        var fato = outbox.fatoFase4("execution.diagnosis.completed.v1", publicOsId, filialId, ordem.sagaId,
+                ordem.correlationId, causaId, "diagnosis", UUID.fromString(ordem.diagnosticoId), 2, 2,
+                "diagnosis-completed:" + ordem.diagnosticoId + ":1", dados);
+        Map<String, Object> registro = new LinkedHashMap<>();
+        registro.put("requestHash", requestHash);
+        registro.put("response", ordem);
+        try {
+            salvar(localOsId, carregada, List.of(fato,
+                    Operacao.criar("REST_IDEMPOTENCY", idempotencySk, json.escrever(registro))));
+        } catch (com.autoflowexecucao.infrastructure.persistence.ConflitoDeVersaoException exception) {
+            var winner = store.buscar("REST_IDEMPOTENCY", idempotencySk);
+            if (winner.isPresent()) {
+                return new DiagnosisCompletion(resultadoIdempotente(winner.get().json(), requestHash), true);
+            }
+            throw exception;
+        }
+        return new DiagnosisCompletion(ordem, false);
+    }
+
+    private OrdemExecucao resultadoIdempotente(String savedJson, String requestHash) {
+        try {
+            var saved = json.mapper().readTree(savedJson);
+            if (!requestHash.equals(saved.path("requestHash").asText())) {
+                throw ApplicationException.conflict("Idempotency-Key reutilizada com corpo diferente");
+            }
+            return json.mapper().treeToValue(saved.path("response"), OrdemExecucao.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+            throw new IllegalStateException("Registro de idempotência inválido", exception);
+        }
     }
 
     public List<Operacao> planejarPreparoCompromisso(Long osId, String tipo, String chave, String orcamentoId,
