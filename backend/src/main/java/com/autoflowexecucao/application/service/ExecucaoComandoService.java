@@ -7,6 +7,7 @@ import com.autoflowexecucao.infrastructure.persistence.DocumentoStore;
 import com.autoflowexecucao.infrastructure.persistence.DocumentoStore.Documento;
 import com.autoflowexecucao.infrastructure.persistence.DocumentoStore.Operacao;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.springframework.stereotype.Service;
 
@@ -61,7 +62,11 @@ public class ExecucaoComandoService {
         String rawBranchId = envelope.path("filialId").asText("");
         boolean contratoFase4 = envelope.has("idMensagem");
         if (contratoFase4) validarEnvelopeFase4(envelope, tipo);
-        String fingerprint = sha256(tipo + "|" + rawOsId + "|" + rawBranchId + "|" + dados.toString());
+        String agregado = contratoFase4 ? envelope.path("idAgregado").asText("") + "|"
+                + envelope.path("versaoAgregado").asText("") + "|"
+                + envelope.path("idCompromisso").asText("") + "|"
+                + envelope.path("revisaoCompromisso").asText("") : "";
+        String fingerprint = sha256(tipo + "|" + rawOsId + "|" + rawBranchId + "|" + agregado + "|" + dados);
         String bodyHash = sha256(corpo);
 
         var porMensagem = store.buscar(PK_INBOX, mensagemId.toString());
@@ -92,8 +97,8 @@ public class ExecucaoComandoService {
         if (contratoFase4) {
             UUID publicOsId = uuid(rawOsId, "ordemServicoId");
             UUID filialId = uuid(rawBranchId, "filialId");
-            String diagnosticoId = obrigatorio(dados, "diagnosticoId");
-            uuid(diagnosticoId, "diagnosticoId");
+            String diagnosticoId = DIAGNOSIS_START.equals(tipo)
+                    ? uuid(obrigatorio(dados, "diagnosticoId"), "diagnosticoId").toString() : null;
             var identityDocument = store.buscar(PK_INTEGRATION_ORDER, publicOsId.toString());
             long localOsId;
             List<Operacao> identityOperation = List.of();
@@ -103,10 +108,14 @@ public class ExecucaoComandoService {
                 if (!filialId.toString().equals(identity.path("filialId").asText())) {
                     throw new MensagemInvalidaException("filialId não corresponde à identidade local da OS");
                 }
-                if (localOsId <= 0 || !diagnosticoId.equals(identity.path("diagnosticoId").asText())) {
+                if (localOsId <= 0 || (diagnosticoId != null
+                        && !diagnosticoId.equals(identity.path("diagnosticoId").asText()))) {
                     throw new MensagemInvalidaException("Identidade local de OS/diagnóstico inválida");
                 }
             } else {
+                if (diagnosticoId == null) {
+                    throw new MensagemInvalidaException("Compromisso recebido antes da identidade de diagnostico");
+                }
                 localOsId = store.proximoId("fase4-order");
                 Map<String, Object> identity = new LinkedHashMap<>();
                 identity.put("localOsId", localOsId);
@@ -118,8 +127,17 @@ public class ExecucaoComandoService {
                 identityOperation = List.of(Operacao.criar(PK_INTEGRATION_ORDER, publicOsId.toString(),
                         json.escrever(identity)));
             }
-            operacoes = new ArrayList<>(execucao.planejarInicioDiagnosticoFase4(localOsId, diagnosticoId,
-                    contexto, publicOsId, filialId));
+            if (DIAGNOSIS_START.equals(tipo)) {
+                operacoes = new ArrayList<>(execucao.planejarInicioDiagnosticoFase4(localOsId, diagnosticoId,
+                        contexto, publicOsId, filialId));
+            } else {
+                UUID commitmentId = uuid(obrigatorio(envelope, "idCompromisso"), "idCompromisso");
+                operacoes = new ArrayList<>(execucao.planejarPreparoCompromissoFase4(localOsId, publicOsId,
+                        filialId, commitmentId, envelope.path("revisaoCompromisso").asInt(0),
+                        uuid(obrigatorio(dados, "idReserva"), "idReserva"),
+                        uuid(obrigatorio(dados, "idOrcamento"), "idOrcamento"),
+                        dados.path("revisaoOrcamento").asInt(0), linhas(dados.path("linhas")), contexto));
+            }
             operacoes.addAll(0, identityOperation);
         } else {
             long localOsId = osIdNumerico(rawOsId);
@@ -157,11 +175,14 @@ public class ExecucaoComandoService {
     }
 
     private static void validarEnvelopeFase4(JsonNode envelope, String tipo) {
-        if (!DIAGNOSIS_START.equals(tipo)) throw new MensagemInvalidaException("Comando F4 não suportado: " + tipo);
+        if (!DIAGNOSIS_START.equals(tipo) && !COMMITMENT_PREPARE.equals(tipo)) {
+            throw new MensagemInvalidaException("Comando F4 não suportado: " + tipo);
+        }
         if (!"command".equals(obrigatorio(envelope, "naturezaMensagem"))
                 || envelope.path("versaoEsquema").asInt(0) != 1
                 || !"atendimento".equals(obrigatorio(envelope, "servicoOrigem"))
-                || !"serviceOrder".equals(obrigatorio(envelope, "tipoAgregado"))) {
+                || !(DIAGNOSIS_START.equals(tipo) ? "serviceOrder" : "commitment")
+                .equals(obrigatorio(envelope, "tipoAgregado"))) {
             throw new MensagemInvalidaException("Envelope F4 incompatível com execution.diagnosis.start.v1");
         }
         uuid(obrigatorio(envelope, "idMensagem"), "idMensagem");
@@ -171,6 +192,13 @@ public class ExecucaoComandoService {
         uuid(obrigatorio(envelope, "idCausadora"), "idCausadora");
         uuid(obrigatorio(envelope, "idSaga"), "idSaga");
         uuid(obrigatorio(envelope, "idAgregado"), "idAgregado");
+        if (COMMITMENT_PREPARE.equals(tipo)) {
+            String commitmentId = uuid(obrigatorio(envelope, "idCompromisso"), "idCompromisso").toString();
+            if (!commitmentId.equals(envelope.path("idAgregado").asText())
+                    || envelope.path("revisaoCompromisso").asInt(0) < 1) {
+                throw new MensagemInvalidaException("Identidade/revisao do compromisso F4 invalida");
+            }
+        }
         if (envelope.path("versaoAgregado").asLong(0) < 1
                 || envelope.path("sequenciaPublicacao").asLong(0) < 1) {
             throw new MensagemInvalidaException("Versão e sequência do agregado F4 devem ser positivas");
@@ -200,6 +228,17 @@ public class ExecucaoComandoService {
     private static String textoOpcional(JsonNode no, String campo) {
         String value = no.path(campo).asText("");
         return value.isBlank() ? null : value;
+    }
+
+    private List<Map<String, Object>> linhas(JsonNode node) {
+        if (!node.isArray() || node.isEmpty()) {
+            throw new MensagemInvalidaException("Linhas do compromisso F4 ausentes");
+        }
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (JsonNode line : node) {
+            result.add(json.mapper().convertValue(line, new TypeReference<>() { }));
+        }
+        return result;
     }
 
     private static UUID uuid(String value, String field) {

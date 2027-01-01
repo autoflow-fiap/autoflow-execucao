@@ -76,6 +76,10 @@ public class FatoOutbox {
         envelope.put("correlationId", correlationId);
         envelope.put("idCausadora", causaId);
         envelope.put("idSaga", sagaId);
+        if (dados.containsKey("idCompromisso")) {
+            envelope.put("idCompromisso", dados.get("idCompromisso").toString());
+            envelope.put("revisaoCompromisso", ((Number) dados.get("revisaoCompromisso")).longValue());
+        }
         envelope.put("chaveIdempotencia", chaveIdempotencia);
         envelope.put("tipoAgregado", tipoAgregado);
         envelope.put("idAgregado", idAgregado.toString());

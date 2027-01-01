@@ -116,11 +116,23 @@ public class ExecucaoService {
 
     public List<Operacao> planejarInicioDiagnosticoFase4(Long osId, String diagnosticoId, Contexto contexto,
                                                          UUID publicOsId, UUID filialId) {
-        List<Operacao> operacoes = new ArrayList<>(planejarInicioDiagnostico(osId, diagnosticoId, List.of(), contexto));
-        if (operacoes.isEmpty()) return operacoes;
+        if (store.buscar(pkOs(osId), "ORDEM").isPresent()) {
+            log.info("Diagnostico da OS {} ja iniciado; comando ignorado", osId);
+            return List.of();
+        }
+        var ordem = new OrdemExecucao();
+        ordem.ordemServicoId = osId;
+        ordem.osId = publicOsId;
+        ordem.filialId = filialId;
+        ordem.diagnosticoId = diagnosticoId;
+        ordem.sagaId = contexto.sagaId();
+        ordem.correlationId = contexto.correlationId();
+        ordem.diagnosticoIniciadoEm = clock.instant();
+        List<Operacao> operacoes = new ArrayList<>();
         Map<String, Object> dados = Map.of("diagnosticoId", diagnosticoId, "revisaoDiagnostico", 1,
                 "iniciadoEm", clock.instant().toString());
-        operacoes.set(operacoes.size() - 1, outbox.fatoFase4("execution.diagnosis.started.v1", publicOsId,
+        operacoes.add(Operacao.criar(pkOs(osId), "ORDEM", json.escrever(ordem)));
+        operacoes.add(outbox.fatoFase4("execution.diagnosis.started.v1", publicOsId,
                 filialId, contexto.sagaId(), contexto.correlationId(), contexto.causaId(), "diagnosis",
                 UUID.fromString(diagnosticoId), 1, 1, "diagnosis-started:" + diagnosticoId, dados));
         return operacoes;
@@ -149,6 +161,8 @@ public class ExecucaoService {
         ordem.laudo = findings;
         ordem.statusDiagnostico = StatusDiagnostico.FINALIZADO;
         ordem.diagnosticoFinalizadoEm = concluidoEm;
+        List<ServicoExecucao> trabalhos = montarTrabalhosFase4(diagnosisId, trabalhoProposto);
+        ordem.servicos.addAll(trabalhos);
         Map<String, Object> dados = new LinkedHashMap<>();
         dados.put("diagnosticoId", ordem.diagnosticoId);
         dados.put("revisaoDiagnostico", 1);
@@ -173,6 +187,32 @@ public class ExecucaoService {
             throw exception;
         }
         return new DiagnosisCompletion(ordem, false);
+    }
+
+    private List<ServicoExecucao> montarTrabalhosFase4(UUID diagnosisId, List<Map<String, Object>> linhas) {
+        List<ServicoExecucao> trabalhos = new ArrayList<>();
+        for (int index = 0; index < linhas.size(); index++) {
+            Map<String, Object> linha = linhas.get(index);
+            String catalogItemId = String.valueOf(linha.get("itemCatalogoId"));
+            UUID.fromString(catalogItemId);
+            BigDecimal quantidade = new BigDecimal(String.valueOf(linha.get("quantidade")));
+            if (quantidade.signum() <= 0) throw ApplicationException.badRequest("Quantidade de trabalho deve ser positiva");
+            String itemId = idItemTrabalho(diagnosisId, catalogItemId, index).toString();
+            var trabalho = new ServicoExecucao();
+            trabalho.servicoId = store.proximoId("fase4-work-item");
+            trabalho.idItemTrabalho = itemId;
+            trabalho.itemCatalogoId = catalogItemId;
+            trabalho.quantidade = quantidade;
+            trabalho.nome = String.valueOf(linha.get("descricaoCongelada"));
+            trabalho.valor = new BigDecimal(String.valueOf(linha.get("valorUnitarioReferencia")));
+            trabalhos.add(trabalho);
+        }
+        return trabalhos;
+    }
+
+    public static UUID idItemTrabalho(UUID diagnosisId, String catalogItemId, int index) {
+        String key = "work-item:" + diagnosisId + ":" + catalogItemId + ":" + index;
+        return UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private OrdemExecucao resultadoIdempotente(String savedJson, String requestHash) {
@@ -233,6 +273,92 @@ public class ExecucaoService {
         operacoes.add(outbox.fato("execution.commitment.prepared.v1", osId, contexto.sagaId(),
                 contexto.correlationId(), contexto.causaId(),
                 "execution.commitment.prepared:" + osId + ":" + chave, payload));
+        return operacoes;
+    }
+
+    public List<Operacao> planejarPreparoCompromissoFase4(Long localOsId, UUID publicOsId, UUID filialId,
+                                                          UUID commitmentId, int commitmentRevision,
+                                                          UUID reservationId, UUID quoteId, int quoteRevision,
+                                                          List<Map<String, Object>> lines, Contexto contexto) {
+        if (commitmentRevision < 1 || quoteRevision < 1 || lines.isEmpty()) {
+            throw ApplicationException.badRequest("Compromisso F4 exige revisoes e linhas positivas");
+        }
+        var carregada = carregar(localOsId);
+        OrdemExecucao ordem = carregada.valor();
+        if (!publicOsId.equals(ordem.osId) || !filialId.equals(ordem.filialId)) {
+            throw ApplicationException.conflict("Identidade F4 nao corresponde a OS local do Execution");
+        }
+        String chave = commitmentId + ":" + commitmentRevision;
+        if (ordem.compromissos.stream().anyMatch(c -> commitmentId.toString().equals(c.idCompromisso)
+                && Integer.valueOf(commitmentRevision).equals(c.revisaoCompromisso))) {
+            log.info("Compromisso F4 {} ja preparado para OS {}", commitmentId, localOsId);
+            return List.of();
+        }
+
+        List<ServicoExecucao> alvo = new ArrayList<>();
+        long pendingWorkCount = ordem.servicos.stream().filter(s -> s.compromissoChave == null).count();
+        java.util.Set<String> itensVistos = new java.util.HashSet<>();
+        for (Map<String, Object> line : lines) {
+            String workItemId = String.valueOf(line.get("idItemTrabalho"));
+            String catalogItemId = String.valueOf(line.get("itemCatalogoId"));
+            BigDecimal quantity = new BigDecimal(String.valueOf(line.get("quantidade")));
+            if (!itensVistos.add(workItemId) || quantity.signum() <= 0) {
+                throw ApplicationException.badRequest("Linha de compromisso F4 repetida ou com quantidade invalida");
+            }
+            ServicoExecucao trabalho = ordem.servicos.stream()
+                    .filter(s -> workItemId.equals(s.idItemTrabalho)).findFirst()
+                    .orElseThrow(() -> ApplicationException.conflict("Trabalho aprovado nao consta no diagnostico"));
+            if (!catalogItemId.equals(trabalho.itemCatalogoId) || trabalho.quantidade == null
+                    || trabalho.quantidade.compareTo(quantity) != 0) {
+                throw ApplicationException.conflict("Linha aprovada difere do snapshot do diagnostico");
+            }
+            if (trabalho.compromissoChave != null) {
+                throw ApplicationException.conflict("Trabalho ja pertence a outro compromisso");
+            }
+            trabalho.compromissoChave = chave;
+            alvo.add(trabalho);
+        }
+        if (alvo.size() != pendingWorkCount) {
+            throw ApplicationException.conflict("Compromisso F4 deve cobrir todos os trabalhos diagnosticos pendentes");
+        }
+
+        Compromisso compromisso = new Compromisso();
+        compromisso.chave = chave;
+        compromisso.idCompromisso = commitmentId.toString();
+        compromisso.revisaoCompromisso = commitmentRevision;
+        compromisso.idReserva = reservationId.toString();
+        compromisso.idMensagemPreparacao = contexto.causaId();
+        compromisso.tipo = TIPO_PRINCIPAL;
+        compromisso.sagaId = contexto.sagaId();
+        compromisso.orcamentoId = quoteId.toString();
+        compromisso.versao = quoteRevision;
+        compromisso.servicoIds = alvo.stream().map(s -> s.servicoId).toList();
+        ordem.compromissos.add(compromisso);
+
+        List<Operacao> operacoes = new ArrayList<>();
+        reservarEstoque(alvo, operacoes);
+        operacoes.add(Operacao.substituir(pkOs(localOsId), "ORDEM", json.escrever(ordem), carregada.versao()));
+
+        List<Map<String, Object>> allocations = new ArrayList<>();
+        for (ServicoExecucao trabalho : alvo) {
+            for (ItemNecessario item : trabalho.itens) {
+                allocations.add(Map.of("idItemTrabalho", trabalho.idItemTrabalho,
+                        "itemEstoqueId", UUID.nameUUIDFromBytes(("stock-item:" + item.pecaInsumoId)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString(),
+                        "quantidade", item.quantidade));
+            }
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("idReserva", reservationId.toString());
+        result.put("idCompromisso", commitmentId.toString());
+        result.put("revisaoCompromisso", commitmentRevision);
+        result.put("resultado", "PREPARED");
+        result.put("codigoMotivo", null);
+        result.put("alocacoes", allocations);
+        result.put("confirmadoEm", clock.instant().toString());
+        operacoes.add(outbox.fatoFase4("execution.commitment.preparation-result.v1", publicOsId, filialId,
+                contexto.sagaId(), contexto.correlationId(), contexto.causaId(), "reservation", reservationId,
+                1, 1, "commitment-preparation-result:" + reservationId, result));
         return operacoes;
     }
 
@@ -363,13 +489,29 @@ public class ExecucaoService {
         compromisso.status = StatusCompromisso.EM_EXECUCAO;
         if (!compromisso.trabalhoIniciadoPublicado) {
             compromisso.trabalhoIniciadoPublicado = true;
-            Map<String, Object> payload = new LinkedHashMap<>();
-            payload.put("tipoCompromisso", compromisso.tipo);
-            payload.put("chave", compromisso.chave);
-            payload.put("servicoId", servicoId);
-            payload.put("iniciadoEm", agora.toString());
-            operacoes.add(outbox.fato("execution.work.started.v1", osId, compromisso.sagaId, ordem.correlationId,
-                    null, "execution.work.started:" + osId + ":" + compromisso.chave, payload));
+            if (ordem.osId != null && ordem.filialId != null && compromisso.idCompromisso != null) {
+                Map<String, Object> dados = new LinkedHashMap<>();
+                dados.put("idInicio", UUID.nameUUIDFromBytes(("work-start:" + compromisso.idCompromisso + ":"
+                        + compromisso.revisaoCompromisso).getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
+                dados.put("idItemTrabalho", servico.idItemTrabalho);
+                dados.put("idCompromisso", compromisso.idCompromisso);
+                dados.put("revisaoCompromisso", compromisso.revisaoCompromisso);
+                dados.put("iniciadoEm", agora.toString());
+                dados.put("primeiroInicioFisico", true);
+                operacoes.add(outbox.fatoFase4("execution.work.started.v1", ordem.osId, ordem.filialId,
+                        compromisso.sagaId, ordem.correlationId, compromisso.idMensagemPreparacao, "commitment",
+                        UUID.fromString(compromisso.idCompromisso), compromisso.revisaoCompromisso + 1L, 2,
+                        "work-started:" + compromisso.idCompromisso + ":" + compromisso.revisaoCompromisso,
+                        dados));
+            } else {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("tipoCompromisso", compromisso.tipo);
+                payload.put("chave", compromisso.chave);
+                payload.put("servicoId", servicoId);
+                payload.put("iniciadoEm", agora.toString());
+                operacoes.add(outbox.fato("execution.work.started.v1", osId, compromisso.sagaId, ordem.correlationId,
+                        null, "execution.work.started:" + osId + ":" + compromisso.chave, payload));
+            }
         }
         salvar(osId, carregada, operacoes);
         return ordem;
