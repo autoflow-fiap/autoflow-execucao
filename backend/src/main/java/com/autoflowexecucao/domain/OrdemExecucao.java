@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /** Agregado de execucao de uma ordem de servico (diagnostico, trabalhos, compromissos e propostas). */
 public class OrdemExecucao {
@@ -14,6 +15,8 @@ public class OrdemExecucao {
     public enum StatusCompromisso { PREPARADO, EM_EXECUCAO, CONCLUIDO }
 
     public Long ordemServicoId;
+    public UUID osId;
+    public UUID filialId;
     public String diagnosticoId;
     public String sagaId;
     public String correlationId;
@@ -37,6 +40,9 @@ public class OrdemExecucao {
 
     public static class ServicoExecucao {
         public Long servicoId;
+        public String idItemTrabalho;
+        public String itemCatalogoId;
+        public BigDecimal quantidade;
         public String nome;
         public BigDecimal valor;
         public boolean adicional;
@@ -49,6 +55,10 @@ public class OrdemExecucao {
 
     public static class Compromisso {
         public String chave;
+        public String idCompromisso;
+        public Integer revisaoCompromisso;
+        public String idReserva;
+        public String idMensagemPreparacao;
         public String tipo;
         public String sagaId;
         public String orcamentoId;

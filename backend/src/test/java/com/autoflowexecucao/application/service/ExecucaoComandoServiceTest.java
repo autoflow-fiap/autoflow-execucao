@@ -6,12 +6,15 @@ import com.autoflowexecucao.infrastructure.persistence.InMemoryDocumentoStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -31,13 +34,25 @@ class ExecucaoComandoServiceTest {
     }
 
     @Test
-    void aceitaReenvioPeloMesmoIdMesmoComOutraChaveDeIdempotencia() {
+    void reconheceReenvioIdenticoSemRepetirEfeito() {
+        String mensagemId = UUID.randomUUID().toString();
+        String corpo = envelope(mensagemId, "primeira");
+
+        assertTrue(comandos.processar(corpo));
+        assertTrue(comandos.processar(corpo));
+
+        assertEquals(2, store.listar(ExecucaoComandoService.PK_INBOX).size());
+        assertEquals(1, store.listar("OUTBOX").size());
+    }
+
+    @Test
+    void rejeitaMesmoMessageIdComConteudoDiferente() {
         String mensagemId = UUID.randomUUID().toString();
 
         assertTrue(comandos.processar(envelope(mensagemId, "primeira")));
-        assertTrue(comandos.processar(envelope(mensagemId, "segunda")));
 
-        assertEquals(2, store.listar(ExecucaoComandoService.PK_INBOX).size());
+        assertThrows(ExecucaoComandoService.MensagemInvalidaException.class,
+                () -> comandos.processar(envelope(mensagemId, "segunda")));
         assertFalse(store.buscar(ExecucaoComandoService.PK_INBOX, "idem:segunda").isPresent());
     }
 
@@ -95,6 +110,130 @@ class ExecucaoComandoServiceTest {
                 """.formatted(UUID.randomUUID());
 
         assertMensagemInvalida(comando);
+    }
+
+    @Test
+    void comandoCriaIdentidadeLocalOrdemOutboxEInboxAtomicos() {
+        UUID osId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        UUID diagnosisId = UUID.randomUUID();
+        String corpo = envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-01");
+
+        assertTrue(comandos.processar(corpo));
+        assertTrue(comandos.processar(corpo));
+
+        assertTrue(store.buscar(ExecucaoComandoService.PK_INTEGRATION_ORDER, osId.toString()).isPresent());
+        assertTrue(store.buscar(ExecucaoService.pkOs(1L), "ORDEM").isPresent());
+        assertEquals(1, store.listar("OUTBOX").size());
+        assertEquals(2, store.listar(ExecucaoComandoService.PK_INBOX).size());
+    }
+
+    @Test
+    void comandoReconheceChaveIdempotenteComOutroIdDeMensagem() {
+        UUID osId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        UUID diagnosisId = UUID.randomUUID();
+        String chave = "diagnosis-start-key-02";
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId, chave)));
+
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId, chave)));
+
+        assertEquals(1, store.listar("OUTBOX").size());
+        assertEquals(2, store.listar(ExecucaoComandoService.PK_INBOX).size());
+    }
+
+    @Test
+    void rejeitaChaveIdempotenteReutilizadaParaOutroDiagnostico() {
+        UUID osId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        String chave = "diagnosis-start-key-03";
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId,
+                UUID.randomUUID(), chave)));
+
+        assertMensagemInvalida(envelopeComIdentidade(UUID.randomUUID(), osId, branchId,
+                UUID.randomUUID(), chave));
+        assertEquals(1, store.listar("OUTBOX").size());
+    }
+
+    @Test
+    void comandoComIdentidadeExistenteNaoDuplicaInicio() {
+        UUID osId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        UUID diagnosisId = UUID.randomUUID();
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-04")));
+
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-05")));
+
+        assertEquals(1, store.listar("OUTBOX").size());
+        assertEquals(4, store.listar(ExecucaoComandoService.PK_INBOX).size());
+    }
+
+    @Test
+    void comandoRejeitaFilialDiferenteDaIdentidadePersistida() {
+        UUID osId = UUID.randomUUID();
+        UUID diagnosisId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-06")));
+
+        assertMensagemInvalida(envelopeComIdentidade(UUID.randomUUID(), osId, UUID.randomUUID(), diagnosisId,
+                "diagnosis-start-key-07"));
+        assertEquals(1, store.listar("OUTBOX").size());
+    }
+
+    @ParameterizedTest
+    @MethodSource("envelopesDeComandoInvalidos")
+    void rejeitaEnvelopeForaDoContrato(String corpo) {
+        assertMensagemInvalida(corpo);
+    }
+
+    private static Stream<String> envelopesDeComandoInvalidos() {
+        UUID messageId = UUID.randomUUID();
+        UUID osId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        UUID diagnosisId = UUID.randomUUID();
+        String base = envelopeComIdentidade(messageId, osId, branchId, diagnosisId, "diagnosis-start-key-08");
+        return Stream.of(
+                base.replace("\"tipoMensagem\": \"execution.diagnosis.start.v1\"",
+                        "\"tipoMensagem\": \"execution.other.v1\""),
+                base.replace("\"naturezaMensagem\": \"command\"", "\"naturezaMensagem\": \"fact\""),
+                base.replace("\"versaoEsquema\": 1", "\"versaoEsquema\": 2"),
+                base.replace("\"servicoOrigem\": \"atendimento\"", "\"servicoOrigem\": \"billing\""),
+                base.replace("\"tipoAgregado\": \"serviceOrder\"", "\"tipoAgregado\": \"quote\""),
+                base.replace("\"versaoAgregado\": 1", "\"versaoAgregado\": 0"),
+                base.replace("\"sequenciaPublicacao\": 1", "\"sequenciaPublicacao\": 0"),
+                base.replace("diagnosis-start-key-08", "short"),
+                base.replace("diagnosis-start-key-08", "x".repeat(129)),
+                base.replace("2026-12-21T12:00:00Z", "not-an-instant"),
+                base.replace(diagnosisId.toString(), "invalid-diagnosis-id"));
+    }
+
+    private static String envelopeComIdentidade(UUID messageId, UUID osId, UUID branchId, UUID diagnosisId, String key) {
+        return """
+                {
+                  "naturezaMensagem": "command",
+                  "tipoMensagem": "execution.diagnosis.start.v1",
+                  "versaoEsquema": 1,
+                  "servicoOrigem": "atendimento",
+                  "tipoAgregado": "serviceOrder",
+                  "idMensagem": "%s",
+                  "ordemServicoId": "%s",
+                  "filialId": "%s",
+                  "correlationId": "%s",
+                  "idCausadora": "%s",
+                  "idSaga": "%s",
+                  "idAgregado": "%s",
+                  "versaoAgregado": 1,
+                  "sequenciaPublicacao": 1,
+                  "chaveIdempotencia": "%s",
+                  "ocorridoEm": "2026-12-21T12:00:00Z",
+                  "dados": {"diagnosticoId": "%s"}
+                }
+                """.formatted(messageId, osId, branchId, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(),
+                osId, key, diagnosisId);
     }
 
     private static String envelope(String mensagemId, String chaveIdempotencia) {

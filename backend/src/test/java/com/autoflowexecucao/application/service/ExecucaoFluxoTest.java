@@ -19,6 +19,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -104,6 +105,17 @@ class ExecucaoFluxoTest {
     }
 
     @Test
+    void reinicioDoDiagnosticoComNovaMensagemNaoDuplicaAOrdemNemOEvento() {
+        iniciarDiagnostico();
+        comandos.processar(comando("execution.diagnosis.start.v1", "diagnostico-inicio-reentrega",
+                "{\"diagnosticoId\":\"d-1\",\"servicoIds\":[" + servicoId + "]}"));
+
+        assertEquals(1, store.listar("OUTBOX").size());
+        assertEquals(1, store.listar("OS#42").size());
+        assertEquals(4, store.listar(ExecucaoComandoService.PK_INBOX).size());
+    }
+
+    @Test
     void servicoForaDoCatalogoViraPlaceholderSemQuebrarOFluxo() {
         comandos.processar(comando("execution.diagnosis.start.v1", "k",
                 "{\"diagnosticoId\":\"d\",\"servicoIds\":[999]}"));
@@ -141,6 +153,138 @@ class ExecucaoFluxoTest {
         assertEquals(1, fim.get("payload").get("evidencias").size());
         assertEquals(1, catalogo.metricas().get(0).quantidadeExecucoes);
         assertEquals(OrdemExecucao.StatusCompromisso.CONCLUIDO, execucao.buscar(42L).compromissos.get(0).status);
+    }
+
+    @Test
+    void fluxoPreparaReservaCanonicaEPublicaInicioFisico() throws Exception {
+        UUID osId = UUID.randomUUID();
+        UUID branchId = UUID.randomUUID();
+        UUID diagnosisId = UUID.randomUUID();
+        UUID catalogItemId = UUID.randomUUID();
+        UUID commitmentId = UUID.randomUUID();
+        UUID reservationId = UUID.randomUUID();
+        UUID quoteId = UUID.randomUUID();
+        String correlationId = UUID.randomUUID().toString();
+        String prepareMessageId = UUID.randomUUID().toString();
+        ExecucaoService.Contexto contexto = new ExecucaoService.Contexto(UUID.randomUUID().toString(),
+                correlationId, prepareMessageId);
+        store.gravar(execucao.planejarInicioDiagnostico(77L, diagnosisId.toString(), contexto, osId, branchId));
+
+        var work = List.of(Map.<String, Object>of("itemCatalogoId", catalogItemId.toString(),
+                "descricaoCongelada", "Troca de filtro", "quantidade", BigDecimal.ONE,
+                "valorUnitarioReferencia", "30.00", "moeda", "BRL"));
+        execucao.concluirDiagnostico(77L, osId, branchId, diagnosisId, "Filtro danificado", work,
+                prepareMessageId, "diagnosis-completion-key-77", "hash", MECANICO);
+        long workServiceId = execucao.buscar(77L).servicos.get(0).servicoId;
+        execucao.definirItensNecessarios(77L, workServiceId, List.of(new ItemRequisitado(pecaId, 1)), MECANICO);
+        UUID workItemId = UUID.fromString(execucao.buscar(77L).servicos.get(0).idItemTrabalho);
+
+        var prepare = execucao.planejarPreparoCompromisso(77L, osId, branchId, commitmentId, 1,
+                reservationId, quoteId, 1,
+                List.of(Map.<String, Object>of("idItemTrabalho", workItemId.toString(),
+                        "itemCatalogoId", catalogItemId.toString(), "quantidade", BigDecimal.ONE)), contexto);
+        store.gravar(prepare);
+        assertEquals(1, catalogo.buscarPeca(pecaId).reservado);
+        JsonNode result = fato("execution.commitment.preparation-result.v1");
+        assertEquals("PREPARED", result.path("dados").path("resultado").asText());
+        assertEquals(reservationId.toString(), result.path("dados").path("idReserva").asText());
+
+        execucao.iniciarServico(77L, workServiceId, MECANICO);
+        assertEquals(0, catalogo.buscarPeca(pecaId).reservado);
+        assertEquals(4, catalogo.buscarPeca(pecaId).quantidade);
+        JsonNode started = fato("execution.work.started.v1");
+        assertEquals(commitmentId.toString(), started.path("dados").path("idCompromisso").asText());
+        assertEquals(workItemId.toString(), started.path("dados").path("idItemTrabalho").asText());
+    }
+
+    @Test
+    void compromissoDuplicadoNaoReservaNovamenteEOutroCompromissoNaoReutilizaServico() {
+        iniciarDiagnostico();
+        execucao.definirItensNecessarios(42L, servicoId, List.of(new ItemRequisitado(pecaId, 2)), MECANICO);
+        execucao.registrarLaudo(42L, "Oleo vencido", MECANICO);
+        execucao.finalizarDiagnostico(42L, MECANICO);
+        prepararCompromisso("principal");
+        int outboxDepoisDoPreparo = store.listar("OUTBOX").size();
+
+        comandos.processar(comando("execution.commitment.prepare.v1", "inbox-key-different", """
+                {"tipoCompromisso":"PRINCIPAL","chave":"principal","orcamentoId":"o-1",
+                 "versao":1,"servicoIds":[%d]}
+                """.formatted(servicoId)));
+        assertEquals(outboxDepoisDoPreparo, store.listar("OUTBOX").size());
+        assertEquals(2, catalogo.buscarPeca(pecaId).reservado);
+
+        assertThrows(ApplicationException.class, () -> comandos.processar(comando(
+                "execution.commitment.prepare.v1", "inbox-key-second-commitment", """
+                        {"tipoCompromisso":"ADICIONAL","chave":"adicional-1","orcamentoId":"o-2",
+                         "versao":1,"servicoIds":[%d]}
+                        """.formatted(servicoId))));
+        assertEquals(outboxDepoisDoPreparo, store.listar("OUTBOX").size());
+    }
+
+    @Test
+    void compromissoComVariosServicosSoConcluiAposCadaServicoTerminar() throws Exception {
+        Long segundoServico = catalogo.criarServico("Alinhamento", "Rodas", new BigDecimal("80.00")).id;
+        comandos.processar(comando("execution.diagnosis.start.v1", "inicio-dois-servicos",
+                "{\"diagnosticoId\":\"d-2\",\"servicoIds\":[" + servicoId + "," + segundoServico + "]}"));
+        execucao.registrarLaudo(42L, "Dois reparos", MECANICO);
+        execucao.finalizarDiagnostico(42L, MECANICO);
+        comandos.processar(comando("execution.commitment.prepare.v1", "commitment-two-services", """
+                {"tipoCompromisso":"PRINCIPAL","chave":"principal-dois","orcamentoId":"o-2",
+                 "versao":1,"servicoIds":[%d,%d]}
+                """.formatted(servicoId, segundoServico)));
+
+        assertThrows(ApplicationException.class, () -> execucao.finalizarServico(42L, servicoId, MECANICO));
+        execucao.iniciarServico(42L, servicoId, MECANICO);
+        assertThrows(ApplicationException.class, () -> execucao.iniciarServico(42L, servicoId, MECANICO));
+        execucao.iniciarServico(42L, segundoServico, MECANICO);
+        assertEquals(1, fatos().stream().filter(f -> f.get("tipoMensagem").asText()
+                .equals("execution.work.started.v1")).count());
+
+        execucao.finalizarServico(42L, servicoId, MECANICO);
+        assertEquals(0, fatos().stream().filter(f -> f.get("tipoMensagem").asText()
+                .equals("execution.commitment.completed.v1")).count());
+        execucao.finalizarServico(42L, segundoServico, MECANICO);
+
+        assertEquals(1, fatos().stream().filter(f -> f.get("tipoMensagem").asText()
+                .equals("execution.commitment.completed.v1")).count());
+        assertEquals(1, catalogo.metricas().stream().filter(m -> m.servicoId.equals(servicoId)).count());
+        assertEquals(1, catalogo.metricas().stream().filter(m -> m.servicoId.equals(segundoServico)).count());
+    }
+
+    @Test
+    void rejeitaItensDuplicadosOuComQuantidadeNaoPositiva() {
+        iniciarDiagnostico();
+
+        assertThrows(ApplicationException.class, () -> execucao.definirItensNecessarios(42L, servicoId,
+                List.of(new ItemRequisitado(pecaId, 1), new ItemRequisitado(pecaId, 2)), MECANICO));
+        assertThrows(ApplicationException.class, () -> execucao.definirItensNecessarios(42L, servicoId,
+                List.of(new ItemRequisitado(pecaId, 0)), MECANICO));
+        assertTrue(execucao.buscar(42L).servicos.get(0).itens.isEmpty());
+    }
+
+    @Test
+    void rejeitaPropostaAdicionalQueRepeteServicoDaOrdem() {
+        iniciarDiagnostico();
+        execucao.registrarLaudo(42L, "Oleo vencido", MECANICO);
+        execucao.finalizarDiagnostico(42L, MECANICO);
+        prepararCompromisso("principal");
+        execucao.iniciarServico(42L, servicoId, MECANICO);
+
+        assertThrows(ApplicationException.class, () -> execucao.proporReparoAdicional(42L,
+                List.of(new ServicoAdicionalRequisitado(servicoId, List.of())), "req-duplicado", MECANICO));
+    }
+
+    @Test
+    void naoPermiteFinalizarDiagnosticoOuAlterarItensDepoisDoCompromisso() {
+        iniciarDiagnostico();
+        execucao.registrarLaudo(42L, "Oleo vencido", MECANICO);
+        execucao.finalizarDiagnostico(42L, MECANICO);
+        prepararCompromisso("principal");
+
+        assertThrows(ApplicationException.class, () -> execucao.definirItensNecessarios(42L, servicoId,
+                List.of(), MECANICO));
+        assertThrows(ApplicationException.class, () -> execucao.finalizarDiagnostico(42L, MECANICO));
+        assertThrows(ApplicationException.class, () -> execucao.registrarLaudo(42L, "Alteracao", MECANICO));
     }
 
     @Test
