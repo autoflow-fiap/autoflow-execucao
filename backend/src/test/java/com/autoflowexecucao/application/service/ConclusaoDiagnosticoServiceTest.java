@@ -20,14 +20,14 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-class ExecucaoFase4ServiceTest {
+class ConclusaoDiagnosticoServiceTest {
     private final UUID osId = UUID.randomUUID();
     private final UUID branchId = UUID.randomUUID();
     private final UUID diagnosisId = UUID.randomUUID();
     private InMemoryDocumentoStore store;
     private DocumentoJson json;
     private ExecucaoService execution;
-    private ExecucaoFase4Service service;
+    private ConclusaoDiagnosticoService service;
 
     @BeforeEach
     void setUp() {
@@ -37,7 +37,7 @@ class ExecucaoFase4ServiceTest {
         Clock clock = Clock.fixed(Instant.parse("2026-12-21T12:00:00Z"), ZoneOffset.UTC);
         execution = new ExecucaoService(store, json,
                 new CatalogoService(store, json), new FatoOutbox(json, clock), clock);
-        service = new ExecucaoFase4Service(store, json, execution);
+        service = new ConclusaoDiagnosticoService(store, json, execution);
 
         var identity = Map.of("localOsId", 10L, "filialId", branchId.toString(),
                 "diagnosticoId", diagnosisId.toString(), "causaId", UUID.randomUUID().toString());
@@ -56,22 +56,22 @@ class ExecucaoFase4ServiceTest {
 
     @Test
     void diagnosisCompletionIsIdempotentAndRejectsBodyReuse() {
-        var first = complete("f4-diagnosis-completion-key-01", "Ignition fault");
-        var retry = complete("f4-diagnosis-completion-key-01", "Ignition fault");
+        var first = complete("diagnosis-completion-key-01", "Ignition fault");
+        var retry = complete("diagnosis-completion-key-01", "Ignition fault");
 
         assertFalse(first.replayed());
         assertTrue(retry.replayed());
         assertEquals(first.order().laudo, retry.order().laudo);
         assertEquals(1, store.listar("OUTBOX").size());
         assertThrows(ApplicationException.class,
-                () -> complete("f4-diagnosis-completion-key-01", "Changed findings"));
+                () -> complete("diagnosis-completion-key-01", "Changed findings"));
     }
 
     @Test
     void assignedMechanicCannotCompleteAnotherMechanicsOrder() {
         ApplicationException error = assertThrows(ApplicationException.class,
                 () -> service.concluirDiagnostico(osId, branchId, diagnosisId, "Ignition fault",
-                        proposedWork(), "f4-diagnosis-completion-key-02",
+                        proposedWork(), "diagnosis-completion-key-02",
                         new ExecucaoService.Ator("mechanic-2", "MECANICO")));
 
         assertEquals(ApplicationException.ErrorType.FORBIDDEN, error.type());
@@ -83,11 +83,11 @@ class ExecucaoFase4ServiceTest {
     void rejectsBranchAndDiagnosisThatDoNotMatchPersistedIntegrationIdentity() {
         ApplicationException branchError = assertThrows(ApplicationException.class,
                 () -> service.concluirDiagnostico(osId, UUID.randomUUID(), diagnosisId, "Ignition fault",
-                        proposedWork(), "f4-diagnosis-completion-key-03",
+                        proposedWork(), "diagnosis-completion-key-03",
                         new ExecucaoService.Ator("mechanic-1", "MECANICO")));
         ApplicationException diagnosisError = assertThrows(ApplicationException.class,
                 () -> service.concluirDiagnostico(osId, branchId, UUID.randomUUID(), "Ignition fault",
-                        proposedWork(), "f4-diagnosis-completion-key-04",
+                        proposedWork(), "diagnosis-completion-key-04",
                         new ExecucaoService.Ator("mechanic-1", "MECANICO")));
 
         assertEquals(ApplicationException.ErrorType.CONFLICT, branchError.type());
@@ -117,7 +117,7 @@ class ExecucaoFase4ServiceTest {
 
         ApplicationException error = assertThrows(ApplicationException.class,
                 () -> service.concluirDiagnostico(osId, branchId, diagnosisId, "Ignition fault",
-                        proposedWork(), "f4-diagnosis-completion-key-05",
+                        proposedWork(), "diagnosis-completion-key-05",
                         new ExecucaoService.Ator("mechanic-1", "MECANICO")));
 
         assertEquals(ApplicationException.ErrorType.CONFLICT, error.type());
@@ -126,10 +126,10 @@ class ExecucaoFase4ServiceTest {
 
     @Test
     void refusesSecondCompletionWithNewKeyAfterDiagnosisWasFinalized() {
-        complete("f4-diagnosis-completion-key-06", "Ignition fault");
+        complete("diagnosis-completion-key-06", "Ignition fault");
 
         ApplicationException error = assertThrows(ApplicationException.class,
-                () -> complete("f4-diagnosis-completion-key-07", "Another report"));
+                () -> complete("diagnosis-completion-key-07", "Another report"));
 
         assertEquals(ApplicationException.ErrorType.CONFLICT, error.type());
         assertEquals(1, store.listar("OUTBOX").size());

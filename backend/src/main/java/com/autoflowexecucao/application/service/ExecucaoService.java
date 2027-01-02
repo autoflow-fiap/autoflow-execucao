@@ -114,7 +114,7 @@ public class ExecucaoService {
                         contexto.causaId(), "execution.diagnosis.started:" + osId, payload));
     }
 
-    public List<Operacao> planejarInicioDiagnosticoFase4(Long osId, String diagnosticoId, Contexto contexto,
+    public List<Operacao> planejarInicioDiagnostico(Long osId, String diagnosticoId, Contexto contexto,
                                                          UUID publicOsId, UUID filialId) {
         if (store.buscar(pkOs(osId), "ORDEM").isPresent()) {
             log.info("Diagnostico da OS {} ja iniciado; comando ignorado", osId);
@@ -132,13 +132,13 @@ public class ExecucaoService {
         Map<String, Object> dados = Map.of("diagnosticoId", diagnosticoId, "revisaoDiagnostico", 1,
                 "iniciadoEm", clock.instant().toString());
         operacoes.add(Operacao.criar(pkOs(osId), "ORDEM", json.escrever(ordem)));
-        operacoes.add(outbox.fatoFase4("execution.diagnosis.started.v1", publicOsId,
+        operacoes.add(outbox.fato("execution.diagnosis.started.v1", publicOsId,
                 filialId, contexto.sagaId(), contexto.correlationId(), contexto.causaId(), "diagnosis",
                 UUID.fromString(diagnosticoId), 1, 1, "diagnosis-started:" + diagnosticoId, dados));
         return operacoes;
     }
 
-    public DiagnosisCompletion concluirDiagnosticoFase4(Long localOsId, UUID publicOsId, UUID filialId,
+    public DiagnosisCompletion concluirDiagnostico(Long localOsId, UUID publicOsId, UUID filialId,
                                                   UUID diagnosisId, String findings,
                                                   List<Map<String, Object>> trabalhoProposto,
                                                   String causaId, String idempotencyKey,
@@ -161,7 +161,7 @@ public class ExecucaoService {
         ordem.laudo = findings;
         ordem.statusDiagnostico = StatusDiagnostico.FINALIZADO;
         ordem.diagnosticoFinalizadoEm = concluidoEm;
-        List<ServicoExecucao> trabalhos = montarTrabalhosFase4(diagnosisId, trabalhoProposto);
+        List<ServicoExecucao> trabalhos = montarTrabalhos(diagnosisId, trabalhoProposto);
         ordem.servicos.addAll(trabalhos);
         Map<String, Object> dados = new LinkedHashMap<>();
         dados.put("diagnosticoId", ordem.diagnosticoId);
@@ -170,7 +170,7 @@ public class ExecucaoService {
         dados.put("constatacoes", findings);
         dados.put("trabalhoProposto", trabalhoProposto);
         dados.put("concluidoEm", concluidoEm.toString());
-        var fato = outbox.fatoFase4("execution.diagnosis.completed.v1", publicOsId, filialId, ordem.sagaId,
+        var fato = outbox.fato("execution.diagnosis.completed.v1", publicOsId, filialId, ordem.sagaId,
                 ordem.correlationId, causaId, "diagnosis", UUID.fromString(ordem.diagnosticoId), 2, 2,
                 "diagnosis-completed:" + ordem.diagnosticoId + ":1", dados);
         Map<String, Object> registro = new LinkedHashMap<>();
@@ -189,7 +189,7 @@ public class ExecucaoService {
         return new DiagnosisCompletion(ordem, false);
     }
 
-    private List<ServicoExecucao> montarTrabalhosFase4(UUID diagnosisId, List<Map<String, Object>> linhas) {
+    private List<ServicoExecucao> montarTrabalhos(UUID diagnosisId, List<Map<String, Object>> linhas) {
         List<ServicoExecucao> trabalhos = new ArrayList<>();
         for (int index = 0; index < linhas.size(); index++) {
             Map<String, Object> linha = linhas.get(index);
@@ -276,7 +276,7 @@ public class ExecucaoService {
         return operacoes;
     }
 
-    public List<Operacao> planejarPreparoCompromissoFase4(Long localOsId, UUID publicOsId, UUID filialId,
+    public List<Operacao> planejarPreparoCompromisso(Long localOsId, UUID publicOsId, UUID filialId,
                                                           UUID commitmentId, int commitmentRevision,
                                                           UUID reservationId, UUID quoteId, int quoteRevision,
                                                           List<Map<String, Object>> lines, Contexto contexto) {
@@ -356,7 +356,7 @@ public class ExecucaoService {
         result.put("codigoMotivo", null);
         result.put("alocacoes", allocations);
         result.put("confirmadoEm", clock.instant().toString());
-        operacoes.add(outbox.fatoFase4("execution.commitment.preparation-result.v1", publicOsId, filialId,
+        operacoes.add(outbox.fato("execution.commitment.preparation-result.v1", publicOsId, filialId,
                 contexto.sagaId(), contexto.correlationId(), contexto.causaId(), "reservation", reservationId,
                 1, 1, "commitment-preparation-result:" + reservationId, result));
         return operacoes;
@@ -498,7 +498,7 @@ public class ExecucaoService {
                 dados.put("revisaoCompromisso", compromisso.revisaoCompromisso);
                 dados.put("iniciadoEm", agora.toString());
                 dados.put("primeiroInicioFisico", true);
-                operacoes.add(outbox.fatoFase4("execution.work.started.v1", ordem.osId, ordem.filialId,
+                operacoes.add(outbox.fato("execution.work.started.v1", ordem.osId, ordem.filialId,
                         compromisso.sagaId, ordem.correlationId, compromisso.idMensagemPreparacao, "commitment",
                         UUID.fromString(compromisso.idCompromisso), compromisso.revisaoCompromisso + 1L, 2,
                         "work-started:" + compromisso.idCompromisso + ":" + compromisso.revisaoCompromisso,

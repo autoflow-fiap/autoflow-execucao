@@ -1,6 +1,6 @@
 package com.autoflowexecucao.presentation.execucao;
 
-import com.autoflowexecucao.application.service.ExecucaoFase4Service;
+import com.autoflowexecucao.application.service.ConclusaoDiagnosticoService;
 import com.autoflowexecucao.application.service.ExecucaoService;
 import com.autoflowexecucao.domain.OrdemExecucao;
 import com.autoflowexecucao.presentation.ApiExceptionHandler;
@@ -25,8 +25,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-class DiagnosticoFase4ControllerTest {
-    private final ExecucaoFase4Service service = org.mockito.Mockito.mock(ExecucaoFase4Service.class);
+class DiagnosticoControllerTest {
+    private final ConclusaoDiagnosticoService service = org.mockito.Mockito.mock(ConclusaoDiagnosticoService.class);
     private MockMvc mvc;
     private UUID osId;
     private UUID branchId;
@@ -35,7 +35,7 @@ class DiagnosticoFase4ControllerTest {
 
     @BeforeEach
     void setUp() {
-        mvc = MockMvcBuilders.standaloneSetup(new DiagnosticoFase4Controller(service))
+        mvc = MockMvcBuilders.standaloneSetup(new DiagnosticoController(service))
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
         osId = UUID.randomUUID();
@@ -60,12 +60,12 @@ class DiagnosticoFase4ControllerTest {
     void returnsCreatedForFirstCompletionAndMapsContractFields() throws Exception {
         OrdemExecucao order = completedOrder();
         when(service.concluirDiagnostico(eq(osId), eq(branchId), eq(diagnosisId), eq("Ignition fault"),
-                anyList(), eq("f4-controller-idempotency-key-01"), any()))
+                anyList(), eq("controller-idempotency-key-01"), any()))
                 .thenReturn(new ExecucaoService.DiagnosisCompletion(order, false));
 
         mvc.perform(post("/api/v1/orders/{osId}/diagnosis/completions", osId)
                         .header("X-Branch-Id", branchId)
-                        .header("Idempotency-Key", "f4-controller-idempotency-key-01")
+                        .header("Idempotency-Key", "controller-idempotency-key-01")
                         .principal(new UsernamePasswordAuthenticationToken("mechanic-1", "",
                                 List.of(new SimpleGrantedAuthority("ROLE_MECANICO"))))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -75,18 +75,18 @@ class DiagnosticoFase4ControllerTest {
                 .andExpect(jsonPath("$.findings").value("Ignition fault"));
 
         verify(service).concluirDiagnostico(eq(osId), eq(branchId), eq(diagnosisId), eq("Ignition fault"),
-                anyList(), eq("f4-controller-idempotency-key-01"), any());
+                anyList(), eq("controller-idempotency-key-01"), any());
     }
 
     @Test
     void returnsOkForIdempotentCompletionReplay() throws Exception {
         when(service.concluirDiagnostico(eq(osId), eq(branchId), eq(diagnosisId), eq("Ignition fault"),
-                anyList(), eq("f4-controller-idempotency-key-02"), any()))
+                anyList(), eq("controller-idempotency-key-02"), any()))
                 .thenReturn(new ExecucaoService.DiagnosisCompletion(completedOrder(), true));
 
         mvc.perform(post("/api/v1/orders/{osId}/diagnosis/completions", osId)
                         .header("X-Branch-Id", branchId)
-                        .header("Idempotency-Key", "f4-controller-idempotency-key-02")
+                        .header("Idempotency-Key", "controller-idempotency-key-02")
                         .principal(new UsernamePasswordAuthenticationToken("mechanic-1", "",
                                 List.of(new SimpleGrantedAuthority("ROLE_MECANICO"))))
                         .contentType(MediaType.APPLICATION_JSON)

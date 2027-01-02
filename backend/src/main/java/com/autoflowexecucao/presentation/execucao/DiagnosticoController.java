@@ -1,6 +1,6 @@
 package com.autoflowexecucao.presentation.execucao;
 
-import com.autoflowexecucao.application.service.ExecucaoFase4Service;
+import com.autoflowexecucao.application.service.ConclusaoDiagnosticoService;
 import com.autoflowexecucao.application.service.ExecucaoService.Ator;
 import com.autoflowexecucao.domain.OrdemExecucao;
 import jakarta.validation.Valid;
@@ -26,13 +26,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** Fecha o diagnóstico F4 após validação de autorização e persiste o evento de conclusão na Outbox. */
+/** Expõe a conclusão do diagnóstico após validar autorização e persiste o evento na Outbox. */
 @RestController
 @RequestMapping("/api/v1/orders/{osId}/diagnosis")
-public class DiagnosticoFase4Controller {
-    private final ExecucaoFase4Service service;
+public class DiagnosticoController {
+    private final ConclusaoDiagnosticoService service;
 
-    public DiagnosticoFase4Controller(ExecucaoFase4Service service) {
+    public DiagnosticoController(ConclusaoDiagnosticoService service) {
         this.service = service;
     }
 

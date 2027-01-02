@@ -59,8 +59,8 @@ public class FatoOutbox {
         return Operacao.criarPendente(PK, mensagemId.toString(), json.escrever(mensagem), agora.toString());
     }
 
-    /** Envelope F4 canônico para eventos cuja persistência local foi concluída na mesma transação documental. */
-    public Operacao fatoFase4(String tipo, UUID osId, UUID filialId, String sagaId, String correlationId,
+    /** Envelope de evento com identidade pública, persistido junto do efeito local na mesma transação documental. */
+    public Operacao fato(String tipo, UUID osId, UUID filialId, String sagaId, String correlationId,
                               String causaId, String tipoAgregado, UUID idAgregado, long versaoAgregado,
                               long sequenciaPublicacao, String chaveIdempotencia, Map<String, Object> dados) {
         UUID mensagemId = UUID.nameUUIDFromBytes(chaveIdempotencia.getBytes(java.nio.charset.StandardCharsets.UTF_8));

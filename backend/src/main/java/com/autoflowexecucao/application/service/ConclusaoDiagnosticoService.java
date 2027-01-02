@@ -17,14 +17,14 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 
-/** Adaptador de identidade pública F4 para o identificador local de Execution. */
+/** Valida a identidade pública da OS e coordena a conclusão do diagnóstico. */
 @Service
-public class ExecucaoFase4Service {
+public class ConclusaoDiagnosticoService {
     private final DocumentoStore store;
     private final DocumentoJson json;
     private final ExecucaoService execucao;
 
-    public ExecucaoFase4Service(DocumentoStore store, DocumentoJson json, ExecucaoService execucao) {
+    public ConclusaoDiagnosticoService(DocumentoStore store, DocumentoJson json, ExecucaoService execucao) {
         this.store = store;
         this.json = json;
         this.execucao = execucao;
@@ -52,7 +52,7 @@ public class ExecucaoFase4Service {
             throw ApplicationException.badRequest("Idempotency-Key deve conter entre 16 e 128 caracteres");
         }
         String requestHash = fingerprint(osId, filialId, diagnosisId, findings, proposedWork);
-        return execucao.concluirDiagnosticoFase4(identity.path("localOsId").asLong(), osId, filialId,
+        return execucao.concluirDiagnostico(identity.path("localOsId").asLong(), osId, filialId,
                 diagnosisId, findings, proposedWork, identity.path("causaId").asText(),
                 idempotencyKey, requestHash, ator);
     }

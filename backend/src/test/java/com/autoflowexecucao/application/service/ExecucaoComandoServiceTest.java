@@ -113,12 +113,12 @@ class ExecucaoComandoServiceTest {
     }
 
     @Test
-    void comandoFase4CriaIdentidadeLocalOrdemOutboxEInboxAtomicos() {
+    void comandoCriaIdentidadeLocalOrdemOutboxEInboxAtomicos() {
         UUID osId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
         UUID diagnosisId = UUID.randomUUID();
-        String corpo = envelopeFase4(UUID.randomUUID(), osId, branchId, diagnosisId,
-                "f4-diagnosis-start-key-01");
+        String corpo = envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-01");
 
         assertTrue(comandos.processar(corpo));
         assertTrue(comandos.processar(corpo));
@@ -130,14 +130,14 @@ class ExecucaoComandoServiceTest {
     }
 
     @Test
-    void comandoFase4ReconheceChaveIdempotenteComOutroIdDeMensagem() {
+    void comandoReconheceChaveIdempotenteComOutroIdDeMensagem() {
         UUID osId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
         UUID diagnosisId = UUID.randomUUID();
-        String chave = "f4-diagnosis-start-key-02";
-        assertTrue(comandos.processar(envelopeFase4(UUID.randomUUID(), osId, branchId, diagnosisId, chave)));
+        String chave = "diagnosis-start-key-02";
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId, chave)));
 
-        assertTrue(comandos.processar(envelopeFase4(UUID.randomUUID(), osId, branchId, diagnosisId, chave)));
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId, chave)));
 
         assertEquals(1, store.listar("OUTBOX").size());
         assertEquals(2, store.listar(ExecucaoComandoService.PK_INBOX).size());
@@ -147,55 +147,55 @@ class ExecucaoComandoServiceTest {
     void rejeitaChaveIdempotenteReutilizadaParaOutroDiagnostico() {
         UUID osId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
-        String chave = "f4-diagnosis-start-key-03";
-        assertTrue(comandos.processar(envelopeFase4(UUID.randomUUID(), osId, branchId,
+        String chave = "diagnosis-start-key-03";
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId,
                 UUID.randomUUID(), chave)));
 
-        assertMensagemInvalida(envelopeFase4(UUID.randomUUID(), osId, branchId,
+        assertMensagemInvalida(envelopeComIdentidade(UUID.randomUUID(), osId, branchId,
                 UUID.randomUUID(), chave));
         assertEquals(1, store.listar("OUTBOX").size());
     }
 
     @Test
-    void comandoFase4ComIdentidadeExistenteNaoDuplicaInicio() {
+    void comandoComIdentidadeExistenteNaoDuplicaInicio() {
         UUID osId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
         UUID diagnosisId = UUID.randomUUID();
-        assertTrue(comandos.processar(envelopeFase4(UUID.randomUUID(), osId, branchId, diagnosisId,
-                "f4-diagnosis-start-key-04")));
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-04")));
 
-        assertTrue(comandos.processar(envelopeFase4(UUID.randomUUID(), osId, branchId, diagnosisId,
-                "f4-diagnosis-start-key-05")));
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-05")));
 
         assertEquals(1, store.listar("OUTBOX").size());
         assertEquals(4, store.listar(ExecucaoComandoService.PK_INBOX).size());
     }
 
     @Test
-    void comandoFase4RejeitaFilialDiferenteDaIdentidadePersistida() {
+    void comandoRejeitaFilialDiferenteDaIdentidadePersistida() {
         UUID osId = UUID.randomUUID();
         UUID diagnosisId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
-        assertTrue(comandos.processar(envelopeFase4(UUID.randomUUID(), osId, branchId, diagnosisId,
-                "f4-diagnosis-start-key-06")));
+        assertTrue(comandos.processar(envelopeComIdentidade(UUID.randomUUID(), osId, branchId, diagnosisId,
+                "diagnosis-start-key-06")));
 
-        assertMensagemInvalida(envelopeFase4(UUID.randomUUID(), osId, UUID.randomUUID(), diagnosisId,
-                "f4-diagnosis-start-key-07"));
+        assertMensagemInvalida(envelopeComIdentidade(UUID.randomUUID(), osId, UUID.randomUUID(), diagnosisId,
+                "diagnosis-start-key-07"));
         assertEquals(1, store.listar("OUTBOX").size());
     }
 
     @ParameterizedTest
-    @MethodSource("envelopesFase4Invalidos")
-    void rejeitaEnvelopeFase4ForaDoContrato(String corpo) {
+    @MethodSource("envelopesDeComandoInvalidos")
+    void rejeitaEnvelopeForaDoContrato(String corpo) {
         assertMensagemInvalida(corpo);
     }
 
-    private static Stream<String> envelopesFase4Invalidos() {
+    private static Stream<String> envelopesDeComandoInvalidos() {
         UUID messageId = UUID.randomUUID();
         UUID osId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
         UUID diagnosisId = UUID.randomUUID();
-        String base = envelopeFase4(messageId, osId, branchId, diagnosisId, "f4-diagnosis-start-key-08");
+        String base = envelopeComIdentidade(messageId, osId, branchId, diagnosisId, "diagnosis-start-key-08");
         return Stream.of(
                 base.replace("\"tipoMensagem\": \"execution.diagnosis.start.v1\"",
                         "\"tipoMensagem\": \"execution.other.v1\""),
@@ -205,13 +205,13 @@ class ExecucaoComandoServiceTest {
                 base.replace("\"tipoAgregado\": \"serviceOrder\"", "\"tipoAgregado\": \"quote\""),
                 base.replace("\"versaoAgregado\": 1", "\"versaoAgregado\": 0"),
                 base.replace("\"sequenciaPublicacao\": 1", "\"sequenciaPublicacao\": 0"),
-                base.replace("f4-diagnosis-start-key-08", "short"),
-                base.replace("f4-diagnosis-start-key-08", "x".repeat(129)),
+                base.replace("diagnosis-start-key-08", "short"),
+                base.replace("diagnosis-start-key-08", "x".repeat(129)),
                 base.replace("2026-12-21T12:00:00Z", "not-an-instant"),
                 base.replace(diagnosisId.toString(), "invalid-diagnosis-id"));
     }
 
-    private static String envelopeFase4(UUID messageId, UUID osId, UUID branchId, UUID diagnosisId, String key) {
+    private static String envelopeComIdentidade(UUID messageId, UUID osId, UUID branchId, UUID diagnosisId, String key) {
         return """
                 {
                   "naturezaMensagem": "command",

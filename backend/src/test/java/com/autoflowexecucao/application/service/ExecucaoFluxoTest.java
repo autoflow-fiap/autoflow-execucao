@@ -156,7 +156,7 @@ class ExecucaoFluxoTest {
     }
 
     @Test
-    void fluxoFase4PreparaReservaCanonicaEPublicaInicioFisico() throws Exception {
+    void fluxoPreparaReservaCanonicaEPublicaInicioFisico() throws Exception {
         UUID osId = UUID.randomUUID();
         UUID branchId = UUID.randomUUID();
         UUID diagnosisId = UUID.randomUUID();
@@ -168,18 +168,18 @@ class ExecucaoFluxoTest {
         String prepareMessageId = UUID.randomUUID().toString();
         ExecucaoService.Contexto contexto = new ExecucaoService.Contexto(UUID.randomUUID().toString(),
                 correlationId, prepareMessageId);
-        store.gravar(execucao.planejarInicioDiagnosticoFase4(77L, diagnosisId.toString(), contexto, osId, branchId));
+        store.gravar(execucao.planejarInicioDiagnostico(77L, diagnosisId.toString(), contexto, osId, branchId));
 
         var work = List.of(Map.<String, Object>of("itemCatalogoId", catalogItemId.toString(),
                 "descricaoCongelada", "Troca de filtro", "quantidade", BigDecimal.ONE,
                 "valorUnitarioReferencia", "30.00", "moeda", "BRL"));
-        execucao.concluirDiagnosticoFase4(77L, osId, branchId, diagnosisId, "Filtro danificado", work,
+        execucao.concluirDiagnostico(77L, osId, branchId, diagnosisId, "Filtro danificado", work,
                 prepareMessageId, "diagnosis-completion-key-77", "hash", MECANICO);
         long workServiceId = execucao.buscar(77L).servicos.get(0).servicoId;
         execucao.definirItensNecessarios(77L, workServiceId, List.of(new ItemRequisitado(pecaId, 1)), MECANICO);
         UUID workItemId = UUID.fromString(execucao.buscar(77L).servicos.get(0).idItemTrabalho);
 
-        var prepare = execucao.planejarPreparoCompromissoFase4(77L, osId, branchId, commitmentId, 1,
+        var prepare = execucao.planejarPreparoCompromisso(77L, osId, branchId, commitmentId, 1,
                 reservationId, quoteId, 1,
                 List.of(Map.<String, Object>of("idItemTrabalho", workItemId.toString(),
                         "itemCatalogoId", catalogItemId.toString(), "quantidade", BigDecimal.ONE)), contexto);

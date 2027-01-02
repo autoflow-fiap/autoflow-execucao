@@ -60,9 +60,9 @@ public class ExecucaoComandoService {
         JsonNode dados = envelope.has("dados") ? envelope.path("dados") : envelope.path("payload");
         String rawOsId = obrigatorio(envelope, "ordemServicoId");
         String rawBranchId = envelope.path("filialId").asText("");
-        boolean contratoFase4 = envelope.has("idMensagem");
-        if (contratoFase4) validarEnvelopeFase4(envelope, tipo);
-        String agregado = contratoFase4 ? envelope.path("idAgregado").asText("") + "|"
+        boolean contratoComIdentidade = envelope.has("idMensagem");
+        if (contratoComIdentidade) validarEnvelopeComIdentidade(envelope, tipo);
+        String agregado = contratoComIdentidade ? envelope.path("idAgregado").asText("") + "|"
                 + envelope.path("versaoAgregado").asText("") + "|"
                 + envelope.path("idCompromisso").asText("") + "|"
                 + envelope.path("revisaoCompromisso").asText("") : "";
@@ -88,13 +88,13 @@ public class ExecucaoComandoService {
 
         String contextoSaga = valor(envelope, "idSaga", "sagaId");
         String correlation = envelope.path("correlationId").asText("");
-        if (contratoFase4 && correlation.isBlank()) {
+        if (contratoComIdentidade && correlation.isBlank()) {
             throw new MensagemInvalidaException("Campo obrigatório ausente: correlationId");
         }
         if (correlation.isBlank()) correlation = null;
         Contexto contexto = new Contexto(contextoSaga, correlation, mensagemId.toString());
         List<Operacao> operacoes;
-        if (contratoFase4) {
+        if (contratoComIdentidade) {
             UUID publicOsId = uuid(rawOsId, "ordemServicoId");
             UUID filialId = uuid(rawBranchId, "filialId");
             String diagnosticoId = DIAGNOSIS_START.equals(tipo)
@@ -128,11 +128,11 @@ public class ExecucaoComandoService {
                         json.escrever(identity)));
             }
             if (DIAGNOSIS_START.equals(tipo)) {
-                operacoes = new ArrayList<>(execucao.planejarInicioDiagnosticoFase4(localOsId, diagnosticoId,
+                operacoes = new ArrayList<>(execucao.planejarInicioDiagnostico(localOsId, diagnosticoId,
                         contexto, publicOsId, filialId));
             } else {
                 UUID commitmentId = uuid(obrigatorio(envelope, "idCompromisso"), "idCompromisso");
-                operacoes = new ArrayList<>(execucao.planejarPreparoCompromissoFase4(localOsId, publicOsId,
+                operacoes = new ArrayList<>(execucao.planejarPreparoCompromisso(localOsId, publicOsId,
                         filialId, commitmentId, envelope.path("revisaoCompromisso").asInt(0),
                         uuid(obrigatorio(dados, "idReserva"), "idReserva"),
                         uuid(obrigatorio(dados, "idOrcamento"), "idOrcamento"),
@@ -174,7 +174,7 @@ public class ExecucaoComandoService {
         }
     }
 
-    private static void validarEnvelopeFase4(JsonNode envelope, String tipo) {
+    private static void validarEnvelopeComIdentidade(JsonNode envelope, String tipo) {
         if (!DIAGNOSIS_START.equals(tipo) && !COMMITMENT_PREPARE.equals(tipo)) {
             throw new MensagemInvalidaException("Comando F4 não suportado: " + tipo);
         }
